@@ -1,5 +1,5 @@
 // Service worker : garde l'appli et le détecteur de visage sur le téléphone pour fonctionner sans Internet.
-const CACHE = 'avatar-v6';
+const CACHE = 'avatar-v7';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'avatars/gamer.png'];
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
 const HEAVY = [
@@ -13,7 +13,7 @@ const isHeavy = url => url.startsWith(MP) || url.startsWith('https://storage.goo
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
     const c = await caches.open(CACHE);
-    await c.addAll(SHELL);
+    await c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })));
     // Fichiers lourds : au mieux maintenant, sinon ils seront gardés au premier usage
     await Promise.allSettled(HEAVY.map(async u => { if (!(await caches.match(u))) { const r = await fetch(u, { mode: 'cors' }); if (r.ok) await c.put(u, r); } }));
     await self.skipWaiting();
@@ -53,7 +53,8 @@ self.addEventListener('fetch', e => {
       const c = await caches.open(CACHE);
       const cached = () => c.match(req, { ignoreSearch: true }).then(r => r || (req.mode === 'navigate' ? c.match('./') : undefined));
       try {
-        const r = await Promise.race([fetch(req), new Promise((_, no) => setTimeout(() => no(new Error('lent')), 4000))]);
+        // cache: 'no-cache' : on revalide toujours auprès du serveur (sinon le navigateur garde l'ancienne version 10 min)
+        const r = await Promise.race([fetch(url, { cache: 'no-cache', credentials: 'same-origin' }), new Promise((_, no) => setTimeout(() => no(new Error('lent')), 4000))]);
         if (r.ok) c.put(req, r.clone());
         return r;
       } catch (err) {

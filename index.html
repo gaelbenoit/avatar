@@ -638,7 +638,14 @@ $('recbtn').addEventListener('click', async () => {
   try { wake = await navigator.wakeLock.request('screen'); } catch {}
 });
 /* ---------- Application installable (PWA) ---------- */
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => reg.update()).catch(() => {});
+  // Nouvelle version installée : on recharge tout seul, mais seulement sur l'écran de départ (jamais pendant un tournage)
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !S.rec && $('start').style.display !== 'none') location.reload();
+  });
+}
 const showInstall = () => { $('install').hidden = !window.__bip || matchMedia('(display-mode: standalone)').matches; };
 addEventListener('bip', showInstall); showInstall();
 $('install').addEventListener('click', async () => { const e = window.__bip; if (!e) return; e.prompt(); try { await e.userChoice; } catch {} window.__bip = null; showInstall(); });
