@@ -3,7 +3,7 @@
 Petite application web pour se filmer avec un avatar animé à la place du visage.
 
 - Le visage est détecté en direct dans le téléphone (MediaPipe Face Landmarker) ; rien n'est envoyé sur Internet.
-- Avatars : renard, robot, chat, alien, panda, ninja, ou une image choisie dans la galerie (bouton « + »).
+- Avatars : renard, ours mécanique, robot, chat, alien, panda, ninja, ou une image choisie dans la galerie (bouton « + »).
 - L'avatar suit la tête et reproduit les expressions : clignements (chaque œil séparément), regard,
   ouverture de la bouche, sourire / moue, bouche en « O », sourcils levés ou froncés.
 - Le curseur « Expressions » amplifie ou atténue les mouvements du visage. Les sourcils et le regard
