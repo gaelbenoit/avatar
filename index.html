@@ -174,7 +174,7 @@ GAMER.img.onload = () => {
   try {
     GAMER.skin = avgAt([[199, 392], [328, 392]]);
     // « Bouche effacée » : peau reconstruite colonne par colonne entre la zone sous le nez et le menton
-    const R0 = { x: 194, y: 440, w: 144, h: 62 }, src = x.getImageData(R0.x, 440, R0.w, 62).data;
+    const R0 = { x: 192, y: 440, w: 152, h: 62 }, src = x.getImageData(R0.x, 440, R0.w, 62).data;
     const px = (X, Y) => { const i = ((Y - 440) * R0.w + (X - R0.x)) * 4; return [src[i], src[i + 1], src[i + 2]]; };
     const avgRows = (X, ys) => ys.map(y => px(X, y)).reduce((a, b) => a.map((v, k) => v + b[k] / ys.length), [0, 0, 0]);
     const nm = document.createElement('canvas'); nm.width = R0.w; nm.height = R0.h;
@@ -183,9 +183,10 @@ GAMER.img.onload = () => {
       const X = R0.x + cx, top = avgRows(X, [444, 445, 446]), bot = avgRows(Math.min(X, 312), [495, 496, 497]);
       for (let cy = 0; cy < R0.h; cy++) {
         const Y = R0.y + cy, t = cl((Y - 446) / 49), i = (cy * R0.w + cx) * 4;
-        const d = Math.hypot((X - 265) / 70, (Y - 470) / 27);
+        // Zone couverte : la bouche + les deux coins du sourire et leurs petits plis (le coin droit remonte jusqu'à y≈450)
+        const d = Math.min(Math.hypot((X - 266) / 72, (Y - 470) / 27), Math.hypot((X - 326) / 15, (Y - 454) / 9), Math.hypot((X - 204) / 11, (Y - 460) / 8));
         for (let k = 0; k < 3; k++) out.data[i + k] = top[k] + (bot[k] - top[k]) * t;
-        out.data[i + 3] = X > 315 && Y > 482 ? 0 : 255 * cl((1.12 - d) / .12);
+        out.data[i + 3] = X > 315 && Y > 482 ? 0 : 255 * cl((1.15 - d) / .15);
       }
     }
     nx.putImageData(out, 0, 0); GAMER.noMouth = nm; GAMER.R0 = R0;
@@ -211,15 +212,15 @@ const AV = {
     c.save(); c.scale(k, k); c.translate(-G.cx, -G.cy);
     c.drawImage(G.img, 0, 0);
     // Bouche : sourire d'origine, neutre, ouverte ou en O selon l'expression
-    const m = G.mouth, open = cl((p.jaw - .08) / .92), neutral = cl((.35 - p.smile) / .35);
-    const patch = Math.max(neutral, cl(p.pucker * 1.6), cl(open * 5));
+    const m = G.mouth, open = cl((p.jaw - .08) / .92), neutral = cl((.3 - p.smile) / .04);
+    const patch = Math.max(neutral, cl(p.pucker * 1.6), cl(open * 40));
     c.save(); c.beginPath(); c.rect(0, 0, 600, 700); c.rect(316, 483, 70, 60); c.clip('evenodd');
     if (patch > .01 && G.noMouth) { c.globalAlpha = patch; c.drawImage(G.noMouth, G.R0.x, G.R0.y); c.globalAlpha = 1; }
     c.lineCap = 'round'; c.lineJoin = 'round';
     if (open > 0 && G.jawPc) {
       c.restore(); c.save();
       // Le bas du visage descend (couvre le menton quand la bouche s'ouvre) ; l'espace est comblé en étirant la ligne de la bouche
-      const d = open * 58, a = cl(open * 5);
+      const d = open * 58, a = cl(open * 40);
       c.drawImage(G.comp, 152, 466, 221, 4, 152, 466, 221, d + 6);
       c.drawImage(G.jawPc, 0, d);
       c.beginPath(); G.edge.forEach(([px, py], i) => i ? c.lineTo(px, py + d) : c.moveTo(px, py + d));
