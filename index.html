@@ -38,7 +38,7 @@ footer{padding:8px 0 12px;display:grid;gap:8px}
 .av[aria-pressed=true]{outline-color:var(--accent)}
 .av span{font-size:28px;line-height:1}
 .row{display:flex;align-items:center;gap:14px;padding:0 16px}
-.row label{font-size:14px;color:var(--muted)}
+.row label{font-size:14px;color:var(--muted);flex:none}
 input[type=range]{flex:1;accent-color:var(--accent);height:44px}
 #recbtn{width:76px;height:76px;border-radius:50%;background:transparent;border:5px solid #fff;display:grid;place-items:center;margin:0 auto}
 #recbtn i{width:56px;height:56px;border-radius:50%;background:var(--accent);transition:all .2s}
@@ -79,7 +79,7 @@ input[type=range]{flex:1;accent-color:var(--accent);height:44px}
   </div>
   <footer>
     <div id="avatars" role="group" aria-label="Choix de l'avatar"></div>
-    <div class="row"><label for="size">Taille</label><input type="range" id="size" min="1.3" max="2.6" step="0.05" value="1.8"></div>
+    <div class="row"><label for="size">Taille</label><input type="range" id="size" min="1.3" max="2.6" step="0.05" value="1.8"><label for="gain">Expressions</label><input type="range" id="gain" min="0.6" max="2" step="0.05" value="1.2"></div>
     <div class="controls"><span></span><button id="recbtn" aria-label="Enregistrer" disabled><i></i></button><span></span></div>
   </footer>
 </div>
@@ -100,86 +100,180 @@ const VERSION = '0.10.14';
 const $ = id => document.getElementById(id);
 const video = $('cam'), out = $('out'), ctx = out.getContext('2d');
 const small = document.createElement('canvas'), sctx = small.getContext('2d');
-const S = { facing: 'user', avatar: 'robot', scale: 1.8, landmarker: null, stream: null, faces: [], lastSeen: 0, lastT: -1, rec: null, img: null };
+const S = { facing: 'user', avatar: 'renard', scale: 1.8, gain: 1.2, landmarker: null, stream: null, faces: [], lastSeen: 0, lastT: -1, rec: null, img: null };
 
 /* ---------- Avatars (dessinés autour de l'origine, rayon r) ---------- */
-const P0 = { jaw: 0, bl: 0, br: 0, yaw: 0 };
+// p : jaw (bouche ouverte 0..1), eA/eB (clignement œil gauche/droit de l'image 0..1), wide (yeux écarquillés),
+// gx/gy (regard -1..1), smile (-1 moue triste .. 1 sourire), pucker (bouche en O), brow (-1 froncés .. 1 levés), yaw, pitch
+const P0 = { jaw: 0, eA: 0, eB: 0, wide: 0, gx: 0, gy: 0, smile: .35, pucker: 0, brow: 0, yaw: 0, pitch: 0 };
+const cl = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 function ell(c, x, y, rx, ry, fill, rot = 0) { c.beginPath(); c.ellipse(x, y, Math.max(rx, .5), Math.max(ry, .5), rot, 0, 7); c.fillStyle = fill; c.fill(); }
-function rr(c, x, y, w, h, rad, fill) { c.beginPath(); c.roundRect(x, y, w, h, rad); c.fillStyle = fill; c.fill(); }
+function rr(c, x, y, w, h, rad, fill) { c.beginPath(); c.roundRect(x, y, w, h, Math.min(rad, Math.abs(h) / 2, Math.abs(w) / 2)); c.fillStyle = fill; c.fill(); }
+// Chemin symétrique : moitié droite donnée en segments [cx, cy, x, y] depuis le point du haut (0, y0)
+function sym(c, r, y0, segs) {
+  c.beginPath(); c.moveTo(0, y0 * r);
+  for (const [cx, cy, x, y] of segs) c.quadraticCurveTo(cx * r, cy * r, x * r, y * r);
+  for (let i = segs.length - 1; i >= 0; i--) { const [cx, cy] = segs[i], prev = i ? segs[i - 1] : [0, 0, 0, y0]; c.quadraticCurveTo(-cx * r, cy * r, -prev[2] * r, prev[3] * r); }
+  c.closePath();
+}
+function mouth(c, x, y, w, p, col) {
+  const sm = p.smile, hw = w / 2 * (1 + .3 * Math.max(0, sm) - .45 * p.pucker), lift = sm * w * .22;
+  const h = w * (.04 + .8 * p.jaw + .3 * p.pucker);
+  c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = col.line;
+  if (p.jaw < .08 && p.pucker < .3) {
+    c.beginPath(); c.moveTo(x - hw, y - lift); c.quadraticCurveTo(x, y + lift * .9, x + hw, y - lift);
+    c.lineWidth = w * .08; c.stroke(); return;
+  }
+  const path = () => {
+    c.beginPath(); c.moveTo(x - hw, y - lift);
+    c.quadraticCurveTo(x, y - h * .25 + lift * .3, x + hw, y - lift);
+    c.quadraticCurveTo(x, y + h * 1.7 + lift * .4, x - hw, y - lift); c.closePath();
+  };
+  path(); c.fillStyle = col.fill; c.fill();
+  if (col.tongue && p.jaw > .2) { c.save(); c.clip(); ell(c, x, y + h * 1.05, hw * .62, h * .5, col.tongue); c.restore(); }
+  path(); c.strokeStyle = col.line; c.lineWidth = w * .06; c.stroke();
+}
+function eye(c, x, y, rx, ry, b, p, col) {
+  const open = Math.max(.06, 1 - b) * (1 + .25 * p.wide);
+  c.lineCap = 'round';
+  if (b > .85) { c.beginPath(); c.moveTo(x - rx, y); c.quadraticCurveTo(x, y + ry * .45, x + rx, y); c.strokeStyle = col.line || col.pupil; c.lineWidth = rx * .25; c.stroke(); return; }
+  c.save(); ell(c, x, y, rx, ry * open, col.white); c.clip();
+  const ix = x + p.gx * rx * .45, iy = y + p.gy * ry * .35, ir = rx * (col.ir || .6);
+  if (col.slit) { ell(c, ix, iy, ir, ir * 1.2, col.iris); ell(c, ix, iy, ir * .25, ir * .95, col.pupil); }
+  else { ell(c, ix, iy, ir, ir, col.iris); ell(c, ix, iy, ir * .55, ir * .55, col.pupil); }
+  ell(c, ix - ir * .35, iy - ir * .4, ir * .25, ir * .25, '#fff');
+  c.restore();
+  if (col.line) { c.beginPath(); c.ellipse(x, y, rx, Math.max(ry * open, .5), 0, 0, 7); c.strokeStyle = col.line; c.lineWidth = rx * .14; c.stroke(); }
+}
+function brow(c, x, y, w, s, p, color, lw) {
+  const up = -p.brow * w * .4, ix = x - s * w / 2, ox = x + s * w / 2;
+  const iy = y + up * (p.brow < 0 ? 1.7 : 1.2), oy = y + up * (p.brow < 0 ? .2 : .8);
+  c.beginPath(); c.moveTo(ix, iy); c.quadraticCurveTo(x, Math.min(iy, oy) - w * .18, ox, oy);
+  c.strokeStyle = color; c.lineWidth = lw; c.lineCap = 'round'; c.stroke();
+}
 const AV = {
+  renard(c, r, p) {
+    const k = p.yaw * .14 * r, kv = p.pitch * .08 * r;
+    for (const s of [-1, 1]) {
+      c.save(); c.translate(s * .6 * r, -.6 * r); c.scale(s, 1); c.rotate(.14 + p.brow * .12);
+      c.beginPath(); c.moveTo(-.4 * r, .28 * r); c.quadraticCurveTo(-.22 * r, -.5 * r, .22 * r, -.88 * r); c.quadraticCurveTo(.44 * r, -.3 * r, .42 * r, .32 * r); c.closePath();
+      const g = c.createLinearGradient(0, -.9 * r, 0, .3 * r); g.addColorStop(0, '#e2611f'); g.addColorStop(1, '#ff9440');
+      c.fillStyle = g; c.fill();
+      c.save(); c.clip(); ell(c, .2 * r, -.92 * r, .34 * r, .3 * r, '#2b1a12', .5); c.restore();
+      c.beginPath(); c.moveTo(-.22 * r, .2 * r); c.quadraticCurveTo(-.08 * r, -.36 * r, .16 * r, -.58 * r); c.quadraticCurveTo(.28 * r, -.2 * r, .26 * r, .24 * r); c.closePath(); c.fillStyle = '#ffe3c6'; c.fill();
+      c.restore();
+    }
+    const g = c.createLinearGradient(0, -r, 0, 1.1 * r); g.addColorStop(0, '#ffa04d'); g.addColorStop(.55, '#f27a2b'); g.addColorStop(1, '#d9581d');
+    sym(c, r, -1, [[.72, -1.02, .96, -.46], [1.1, -.04, 1.32, .32], [1.06, .3, 1.08, .5], [.84, .52, .92, .72], [.56, 1.02, 0, 1.13]]);
+    c.fillStyle = g; c.fill();
+    c.beginPath(); c.moveTo(-.2 * r, -.98 * r); c.lineTo(k * .5, -.2 * r + kv); c.lineTo(.2 * r, -.98 * r); c.closePath(); c.fillStyle = 'rgba(150,50,10,.22)'; c.fill();
+    c.save(); c.translate(k * .6, kv * .6);
+    sym(c, r, .12, [[.32, -.06, .56, .08], [.96, .18, 1.24, .34], [1.0, .36, 1.03, .5], [.8, .55, .86, .7], [.52, 1.0, 0, 1.08]]);
+    c.fillStyle = '#fff6ea'; c.fill(); c.restore();
+    if (p.smile > 0) for (const s of [-1, 1]) ell(c, s * .62 * r + k, .3 * r + kv, .17 * r, .09 * r, `rgba(255,110,120,${(.45 * p.smile).toFixed(2)})`);
+    for (const [s, b] of [[-1, p.eA], [1, p.eB]]) {
+      const x = s * .37 * r + k, y = -.14 * r + kv, w = .44 * r, h = .3 * r;
+      const ox = x + s * w / 2, oy = y - h * .28, ix = x - s * w / 2, iy = y + h * .08;
+      c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = '#2a140b';
+      if (b > .85) { c.beginPath(); c.moveTo(ix, iy); c.quadraticCurveTo(x, y + h * .5, ox, oy); c.lineWidth = h * .2; c.stroke(); }
+      else {
+        const hh = h * Math.max(.06, 1 - b) * (1 + .25 * p.wide);
+        c.beginPath(); c.moveTo(ix, iy); c.quadraticCurveTo(x, y - hh * 1.25, ox, oy); c.quadraticCurveTo(x, y + hh * 1.05, ix, iy); c.closePath();
+        c.save(); c.fillStyle = '#fff8ee'; c.fill(); c.clip();
+        const cx = x + p.gx * w * .22, cy = y - h * .05 + p.gy * h * .3;
+        const ig = c.createRadialGradient(cx, cy, 0, cx, cy, h * .72); ig.addColorStop(0, '#ffd25a'); ig.addColorStop(1, '#d9860f');
+        ell(c, cx, cy, h * .72, h * .72, ig); ell(c, cx, cy, h * .36, h * .36, '#1a0d07'); ell(c, cx - h * .2, cy - h * .25, h * .14, h * .14, '#fff');
+        c.restore();
+        c.lineWidth = h * .16; c.stroke();
+      }
+      c.beginPath(); c.moveTo(ox, oy); c.lineTo(ox + s * w * .14, oy - h * .22); c.lineWidth = h * .14; c.stroke();
+      brow(c, x, y - h * 1.05, w * .62, s, p, '#7a3410', h * .16);
+    }
+    const nx = k * 1.25, ny = .45 * r + kv * 1.2;
+    c.beginPath(); c.moveTo(nx - .14 * r, ny - .06 * r); c.quadraticCurveTo(nx, ny - .12 * r, nx + .14 * r, ny - .06 * r); c.quadraticCurveTo(nx + .1 * r, ny + .1 * r, nx, ny + .12 * r); c.quadraticCurveTo(nx - .1 * r, ny + .1 * r, nx - .14 * r, ny - .06 * r); c.fillStyle = '#21130d'; c.fill();
+    ell(c, nx - .04 * r, ny - .05 * r, .045 * r, .025 * r, 'rgba(255,255,255,.7)');
+    c.beginPath(); c.moveTo(nx, ny + .12 * r); c.lineTo(nx, ny + .2 * r); c.strokeStyle = '#3b1a12'; c.lineWidth = .035 * r; c.stroke();
+    mouth(c, nx, ny + .23 * r, .48 * r, p, { line: '#3b1a12', fill: '#4a1712', tongue: '#ff7a8a' });
+  },
   robot(c, r, p) {
-    const k = p.yaw * .15 * r;
+    const k = p.yaw * .15 * r, kv = p.pitch * .08 * r;
     c.strokeStyle = '#5b6f86'; c.lineWidth = .07 * r;
     c.beginPath(); c.moveTo(0, -r); c.lineTo(0, -1.25 * r); c.stroke();
-    ell(c, 0, -1.28 * r, .11 * r, .11 * r, '#ff3b5c');
+    ell(c, 0, -1.28 * r, .11 * r, .11 * r, p.jaw > .3 ? '#ffd23b' : '#ff3b5c');
     rr(c, -1.13 * r, -.28 * r, .2 * r, .56 * r, .06 * r, '#5b6f86');
     rr(c, .93 * r, -.28 * r, .2 * r, .56 * r, .06 * r, '#5b6f86');
     rr(c, -r, -r, 2 * r, 2 * r, .3 * r, '#9fb3c8');
     rr(c, -.82 * r, -.82 * r, 1.64 * r, 1.64 * r, .22 * r, '#b7c8da');
-    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
-      rr(c, s * .38 * r - .24 * r + k, -.38 * r, .48 * r, .36 * r, .1 * r, '#1c2733');
-      const h = Math.max(.04, .24 * (1 - b)) * r;
-      rr(c, s * .38 * r - .16 * r + k, -.2 * r - h / 2, .32 * r, h, .06 * r, '#00e5ff');
+    for (const [s, b] of [[-1, p.eA], [1, p.eB]]) {
+      const x = s * .38 * r + k, y = -.2 * r + kv;
+      rr(c, x - .24 * r, y - .18 * r, .48 * r, .36 * r, .1 * r, '#1c2733');
+      const h = Math.max(.04, .26 * (1 - b) * (1 + .3 * p.wide)) * r;
+      rr(c, x - .17 * r, y - h / 2, .34 * r, h, .06 * r, '#00e5ff');
+      if (b < .7) ell(c, x + p.gx * .1 * r, y + p.gy * .06 * r, .06 * r, Math.min(.06 * r, h / 2), '#e9feff');
+      brow(c, x, y - .3 * r, .36 * r, s, p, '#5b6f86', .07 * r);
     }
-    const mh = (.12 + p.jaw * .38) * r;
-    rr(c, -.42 * r + k, .32 * r, .84 * r, mh, .06 * r, '#263445');
+    const mw = .84 * r * (1 + .25 * Math.max(0, p.smile) - .4 * p.pucker), mh = (.1 + p.jaw * .42 + p.pucker * .15) * r, my = .3 * r + kv - p.smile * .04 * r;
+    rr(c, -mw / 2 + k, my, mw, mh, .06 * r, '#263445');
     c.strokeStyle = '#7d93ab'; c.lineWidth = .04 * r;
-    for (let i = 1; i < 5; i++) { const x = -.42 * r + i * .168 * r + k; c.beginPath(); c.moveTo(x, .32 * r); c.lineTo(x, .32 * r + mh); c.stroke(); }
+    for (let i = 1; i < 5; i++) { const x = -mw / 2 + i * mw / 5 + k; c.beginPath(); c.moveTo(x, my); c.lineTo(x, my + mh); c.stroke(); }
   },
   chat(c, r, p) {
-    const k = p.yaw * .15 * r;
+    const k = p.yaw * .15 * r, kv = p.pitch * .08 * r;
     for (const s of [-1, 1]) {
       c.beginPath(); c.moveTo(s * .95 * r, -.2 * r); c.lineTo(s * .85 * r, -1.25 * r); c.lineTo(s * .2 * r, -.85 * r); c.closePath(); c.fillStyle = '#e8892b'; c.fill();
       c.beginPath(); c.moveTo(s * .78 * r, -.45 * r); c.lineTo(s * .76 * r, -1.02 * r); c.lineTo(s * .4 * r, -.8 * r); c.closePath(); c.fillStyle = '#f7b7c3'; c.fill();
     }
     ell(c, 0, 0, 1.05 * r, r, '#f4a340');
     ell(c, 0, -.55 * r, .25 * r, .18 * r, '#e8892b');
-    ell(c, k, .38 * r, .55 * r, .4 * r, '#fff3e3');
-    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
-      ell(c, s * .4 * r + k, -.15 * r, .2 * r, .22 * r * Math.max(.1, 1 - b), '#7bd36b');
-      if (b < .6) ell(c, s * .4 * r + k, -.15 * r, .06 * r, .17 * r * (1 - b), '#1a1a1a');
+    ell(c, k, .38 * r + kv, .55 * r, .4 * r, '#fff3e3');
+    for (const [s, b] of [[-1, p.eA], [1, p.eB]]) {
+      eye(c, s * .4 * r + k, -.15 * r + kv, .2 * r, .22 * r, b, p, { white: '#7bd36b', iris: '#7bd36b', pupil: '#1a1a1a', ir: .55, slit: true, line: '#5a3a1a' });
+      brow(c, s * .4 * r + k, -.45 * r + kv, .26 * r, s, p, '#9c5a1c', .05 * r);
     }
-    c.beginPath(); c.moveTo(-.1 * r + k, .15 * r); c.lineTo(.1 * r + k, .15 * r); c.lineTo(k, .27 * r); c.closePath(); c.fillStyle = '#ff7a9a'; c.fill();
-    ell(c, k, .45 * r, .16 * r, (.04 + p.jaw * .26) * r, '#7a2b3a');
+    c.beginPath(); c.moveTo(-.1 * r + k, .15 * r + kv); c.lineTo(.1 * r + k, .15 * r + kv); c.lineTo(k, .27 * r + kv); c.closePath(); c.fillStyle = '#ff7a9a'; c.fill();
+    mouth(c, k, .42 * r + kv, .36 * r, p, { line: '#5a3a1a', fill: '#7a2b3a', tongue: '#ff8fa8' });
     c.strokeStyle = '#5a3a1a'; c.lineWidth = .025 * r;
-    for (const s of [-1, 1]) for (const d of [-.08, .04, .16]) { c.beginPath(); c.moveTo(s * .3 * r + k, (.32 + d / 2) * r); c.lineTo(s * 1.05 * r + k, (.25 + d) * r); c.stroke(); }
+    for (const s of [-1, 1]) for (const d of [-.08, .04, .16]) { c.beginPath(); c.moveTo(s * .3 * r + k, (.32 + d / 2) * r + kv); c.lineTo(s * 1.05 * r + k, (.25 + d - p.smile * .05) * r + kv); c.stroke(); }
   },
   alien(c, r, p) {
-    const k = p.yaw * .18 * r;
+    const k = p.yaw * .18 * r, kv = p.pitch * .08 * r;
     ell(c, 0, -.05 * r, 1.02 * r, 1.12 * r, '#78d64b');
     ell(c, -.25 * r, -.55 * r, .25 * r, .12 * r, '#9be86f', -.4);
-    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
-      ell(c, s * .42 * r + k, -.1 * r, .34 * r, .2 * r * Math.max(.08, 1 - b), '#101418', s * .45);
-      if (b < .5) ell(c, s * .34 * r + k, -.16 * r, .07 * r, .04 * r, '#ffffff');
+    for (const [s, b] of [[-1, p.eA], [1, p.eB]]) {
+      const x = s * .42 * r + k, y = -.1 * r + kv;
+      ell(c, x, y, .34 * r, .2 * r * Math.max(.08, 1 - b) * (1 + .3 * p.wide), '#101418', s * .45);
+      if (b < .5) ell(c, x - s * .08 * r + p.gx * .12 * r, y - .06 * r + p.gy * .05 * r, .07 * r, .04 * r, '#ffffff');
+      brow(c, x, y - .32 * r, .3 * r, s, p, '#4f9a2c', .06 * r);
     }
-    ell(c, k, .55 * r, .14 * r, (.03 + p.jaw * .2) * r, '#2e5a1c');
+    mouth(c, k, .52 * r + kv, .3 * r, p, { line: '#2e5a1c', fill: '#2e5a1c', tongue: '#b04a6a' });
   },
   panda(c, r, p) {
-    const k = p.yaw * .15 * r;
+    const k = p.yaw * .15 * r, kv = p.pitch * .08 * r;
     ell(c, -.72 * r, -.78 * r, .32 * r, .32 * r, '#1d1d1f'); ell(c, .72 * r, -.78 * r, .32 * r, .32 * r, '#1d1d1f');
     ell(c, 0, 0, 1.05 * r, r, '#fbfbf8');
-    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
-      ell(c, s * .4 * r + k, -.12 * r, .22 * r, .3 * r, '#1d1d1f', s * -.5);
-      ell(c, s * .38 * r + k, -.14 * r, .08 * r, .08 * r * Math.max(.1, 1 - b), '#ffffff');
+    for (const [s, b] of [[-1, p.eA], [1, p.eB]]) {
+      ell(c, s * .4 * r + k, -.12 * r + kv, .22 * r, .3 * r, '#1d1d1f', s * -.5);
+      eye(c, s * .38 * r + k, -.14 * r + kv, .1 * r, .1 * r, b, p, { white: '#ffffff', iris: '#2a2a2a', pupil: '#000', ir: .62, line: '#fff' });
     }
-    ell(c, k, .25 * r, .14 * r, .09 * r, '#1d1d1f');
-    ell(c, k, .5 * r, .13 * r, (.03 + p.jaw * .22) * r, '#c2405a');
-    ell(c, -.62 * r + k, .35 * r, .12 * r, .07 * r, '#ffc0cb'); ell(c, .62 * r + k, .35 * r, .12 * r, .07 * r, '#ffc0cb');
+    ell(c, k, .25 * r + kv, .14 * r, .09 * r, '#1d1d1f');
+    mouth(c, k, .44 * r + kv, .3 * r, p, { line: '#1d1d1f', fill: '#c2405a', tongue: '#ff8fa8' });
+    ell(c, -.62 * r + k, .35 * r + kv, .12 * r, .07 * r, '#ffc0cb'); ell(c, .62 * r + k, .35 * r + kv, .12 * r, .07 * r, '#ffc0cb');
   },
   ninja(c, r, p) {
-    const k = p.yaw * .15 * r;
+    const k = p.yaw * .15 * r, kv = p.pitch * .06 * r;
     c.strokeStyle = '#d4202f'; c.lineWidth = .14 * r; c.lineCap = 'round';
     c.beginPath(); c.moveTo(.8 * r, -.45 * r); c.quadraticCurveTo(1.3 * r, -.6 * r, 1.4 * r, -.1 * r); c.stroke();
     c.beginPath(); c.moveTo(.8 * r, -.4 * r); c.quadraticCurveTo(1.2 * r, -.2 * r, 1.15 * r, .2 * r); c.stroke();
     ell(c, 0, 0, 1.02 * r, 1.05 * r, '#22263a');
     rr(c, -1.02 * r, -.62 * r, 2.04 * r, .22 * r, .05 * r, '#d4202f');
-    rr(c, -.75 * r + k, -.32 * r, 1.5 * r, .4 * r, .2 * r, '#e7b98a');
-    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
-      ell(c, s * .33 * r + k, -.12 * r, .15 * r, .1 * r * Math.max(.1, 1 - b), '#fff');
-      if (b < .6) ell(c, s * .33 * r + k, -.12 * r, .06 * r, .06 * r * (1 - b), '#151515');
+    rr(c, -.75 * r + k, -.34 * r + kv, 1.5 * r, .44 * r, .2 * r, '#e7b98a');
+    for (const [s, b] of [[-1, p.eA], [1, p.eB]]) {
+      eye(c, s * .33 * r + k, -.1 * r + kv, .15 * r, .1 * r, b, p, { white: '#fff', iris: '#3b2414', pupil: '#000', ir: .5, line: '#151515' });
+      brow(c, s * .33 * r + k, -.25 * r + kv, .22 * r, s, p, '#151515', .05 * r);
     }
+    const my = .45 * r + kv;
     c.strokeStyle = '#151a2a'; c.lineWidth = .04 * r;
-    c.beginPath(); c.moveTo(-.5 * r + k, (.45 + p.jaw * .12) * r); c.quadraticCurveTo(k, (.5 + p.jaw * .3) * r, .5 * r + k, (.45 + p.jaw * .12) * r); c.stroke();
+    c.beginPath(); c.moveTo(-.5 * r + k, my + p.jaw * .12 * r - p.smile * .05 * r); c.quadraticCurveTo(k, my + (p.jaw * .32 + p.smile * .06) * r, .5 * r + k, my + p.jaw * .12 * r - p.smile * .05 * r); c.stroke();
   },
   photo(c, r) {
     ell(c, 0, 0, 1.05 * r, 1.05 * r, '#3a3f4f');
@@ -190,12 +284,13 @@ const AV = {
     c.restore();
   }
 };
-const NAMES = { robot: 'Robot', chat: 'Chat', alien: 'Alien', panda: 'Panda', ninja: 'Ninja', photo: 'Mon image' };
+window.AvatarDebug = { AV, S };
+const NAMES = { renard: 'Renard', robot: 'Robot', chat: 'Chat', alien: 'Alien', panda: 'Panda', ninja: 'Ninja', photo: 'Mon image' };
 
 /* ---------- Choix d'avatar ---------- */
 try { const d = localStorage.getItem('avatar-img'); if (d) { const i = new Image(); i.onload = () => { S.img = i; thumbs(); }; i.src = d; } } catch {}
-try { S.avatar = localStorage.getItem('avatar-choice') || 'robot'; S.scale = +(localStorage.getItem('avatar-scale') || 1.8); $('size').value = S.scale; } catch {}
-if (!AV[S.avatar]) S.avatar = 'robot';
+try { S.avatar = localStorage.getItem('avatar-choice') || 'renard'; S.gain = +(localStorage.getItem('avatar-gain') || 1.2); $('gain').value = S.gain; S.scale = +(localStorage.getItem('avatar-scale') || 1.8); $('size').value = S.scale; } catch {}
+if (!AV[S.avatar]) S.avatar = 'renard';
 function thumbs() {
   $('avatars').innerHTML = Object.keys(AV).map(k => `<button class="av" data-k="${k}" aria-pressed="${k === S.avatar}" aria-label="${NAMES[k]}" title="${NAMES[k]}">${k === 'photo' && !S.img ? '<span>+</span>' : '<canvas width="104" height="104"></canvas>'}</button>`).join('');
   for (const b of $('avatars').children) {
@@ -224,6 +319,7 @@ $('pick').addEventListener('change', e => {
   i.src = URL.createObjectURL(f); e.target.value = '';
 });
 $('size').addEventListener('input', e => { S.scale = +e.target.value; try { localStorage.setItem('avatar-scale', S.scale); } catch {} });
+$('gain').addEventListener('input', e => { S.gain = +e.target.value; try { localStorage.setItem('avatar-gain', S.gain); } catch {} });
 
 /* ---------- Caméra et détection ---------- */
 async function loadModel() {
@@ -262,24 +358,65 @@ $('flip').addEventListener('click', async () => {
 });
 
 const blend = (cats, n) => (cats.find(c => c.categoryName === n) || { score: 0 }).score;
-function measure(lm, bs, W, H) {
+// Mesures géométriques dans le repère du visage (axe u = ligne des yeux, axe v = vers le menton)
+function measure(lm, bs, W, H, cal) {
   let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
-  for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
-  const a = lm[33], b = lm[263], n = lm[1], l = lm[234], rgt = lm[454];
-  const cats = bs ? bs.categories : [];
-  const w = (x1 - x0) * W, h = (y1 - y0) * H;
-  return {
-    x: (x0 + x1) / 2 * W, y: (y0 + y1) / 2 * H - h * .06, s: Math.max(w, h),
-    rot: Math.atan2((b.y - a.y) * H, (b.x - a.x) * W),
-    yaw: Math.max(-1, Math.min(1, ((n.x - l.x) / Math.max(1e-3, rgt.x - l.x) - .5) * 2.5)),
-    jaw: Math.min(1, blend(cats, 'jawOpen') * 1.4), bl: blend(cats, 'eyeBlinkLeft'), br: blend(cats, 'eyeBlinkRight')
+  for (const q of lm) { if (q.x < x0) x0 = q.x; if (q.x > x1) x1 = q.x; if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y; }
+  const P = i => ({ x: lm[i].x * W, y: lm[i].y * H });
+  const a = P(33), b = P(263), iod = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  const u = { x: (b.x - a.x) / iod, y: (b.y - a.y) / iod }, v = { x: -u.y, y: u.x };
+  const du = (p, q) => (q.x - p.x) * u.x + (q.y - p.y) * u.y, dv = (p, q) => (q.x - p.x) * v.x + (q.y - p.y) * v.y;
+  const mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
+  const cats = bs ? bs.categories : [], B = n => blend(cats, n), avg = n => (B(n + 'Left') + B(n + 'Right')) / 2;
+  const G = cal.gain;
+  // Yeux : ouverture mesurée sur les paupières, calibrée sur l'ouverture habituelle de chaque œil
+  const eyeA = [P(33), P(133), P(159), P(145)], eyeB = [P(263), P(362), P(386), P(374)];
+  const ratio = e => Math.abs(dv(e[2], e[3])) / (Math.abs(du(e[0], e[1])) || 1);
+  const bothClosed = cl((Math.min(B('eyeBlinkLeft'), B('eyeBlinkRight')) - .25) / .45);
+  const blinkOf = (r, key) => {
+    cal[key] = Math.min(.45, Math.max(r, cal[key] - .0006));
+    return Math.max(bothClosed, cl((cal[key] * .82 - r) / (cal[key] * .5)));
   };
+  const eA = blinkOf(ratio(eyeA), 'oA'), eB = blinkOf(ratio(eyeB), 'oB');
+  // Regard : position de l'iris entre les coins de l'œil
+  let gx = 0;
+  if (lm.length > 477) {
+    const i1 = P(468), i2 = P(473), cA = mid(eyeA[0], eyeA[1]), cB = mid(eyeB[0], eyeB[1]);
+    const swap = Math.hypot(i1.x - cA.x, i1.y - cA.y) > Math.hypot(i2.x - cA.x, i2.y - cA.y);
+    const iA = swap ? i2 : i1, iB = swap ? i1 : i2;
+    gx = (du(cA, iA) / (Math.abs(du(eyeA[0], eyeA[1])) / 2) + du(cB, iB) / (Math.abs(du(eyeB[0], eyeB[1])) / 2)) / 2;
+  }
+  cal.gx0 += (gx - cal.gx0) * .01;
+  gx = cl((gx - cal.gx0) * 3.2 * G, -1, 1);
+  // Valeurs de repos propres à chaque visage (moyenne lente) : on n'anime que l'écart à ce repos
+  const rest = (k, val, rate = .004) => { if (cal[k] === undefined) cal[k] = val; cal[k] += (val - cal[k]) * rate; return val - cal[k]; };
+  const gy = cl(rest('gy0', avg('eyeLookDown') - avg('eyeLookUp')) * 2.2 * G, -1, 1);
+  // Bouche : ouverture mesurée entre les lèvres + coefficient jawOpen
+  const faceH = Math.abs(dv(P(10), P(152))) || 1;
+  const open = dv(P(13), P(14)) / faceH;
+  const jaw = cl(Math.max((open - .03) / .17, (B('jawOpen') - .06) / .45) * G);
+  const smile = cl(((avg('mouthSmile') - .05) / .45 - cl((avg('mouthFrown') - .05) / .35) * .8) * G, -1, 1);
+  const pucker = cl((Math.max(B('mouthPucker'), B('mouthFunnel') * .9) - .12) / .45 * G);
+  const brow = cl((rest('bu0', B('browInnerUp')) / .35 * .8 + cl((avg('browOuterUp') - .05) / .4) * .3 - rest('bd0', avg('browDown')) / .3) * G, -1, 1);
+  const wide = cl((avg('eyeWide') - .08) / .35 * G);
+  // Orientation de la tête
+  const n = P(1), l = P(234), rg = P(454), em = mid(a, b);
+  const yaw = cl((du(l, n) / (du(l, rg) || 1) - .5) * 2.5, -1, 1);
+  const pr = dv(em, n) / (dv(em, P(152)) || 1);
+  cal.p0 += (pr - cal.p0) * .01;
+  const pitch = cl((pr - cal.p0) * 6, -1, 1);
+  const w = (x1 - x0) * W, h = (y1 - y0) * H;
+  return { x: (x0 + x1) / 2 * W, y: (y0 + y1) / 2 * H - h * .06, s: Math.max(w, h), rot: Math.atan2(u.y, u.x), yaw, pitch, jaw, eA, eB, gx, gy, smile, pucker, brow, wide };
 }
+// Lissage : rapide quand la tête bouge vite (pour ne jamais découvrir le visage), doux à l'arrêt
 function smooth(prev, m) {
-  if (!prev || Math.hypot(prev.x - m.x, prev.y - m.y) > m.s) return m;
-  const a = .55, o = {};
-  for (const k in m) o[k] = prev[k] + (m[k] - prev[k]) * a;
-  o.x = m.x * .7 + prev.x * .3; o.y = m.y * .7 + prev.y * .3; o.s = Math.max(m.s, o.s);
+  if (!prev) return m;
+  const o = {}, move = Math.hypot(prev.x - m.x, prev.y - m.y) / (m.s || 1), ap = cl(.4 + move * 6, .4, 1);
+  for (const k in m) {
+    const a = k === 'x' || k === 'y' || k === 's' || k === 'rot' ? ap : k === 'eA' || k === 'eB' ? .85 : .6;
+    o[k] = prev[k] + (m[k] - prev[k]) * a;
+  }
+  o.s = Math.max(m.s, o.s);
   return o;
 }
 function drawBlurred(W, H) {
@@ -297,10 +434,20 @@ function frame() {
       try {
         const r = S.landmarker.detectForVideo(video, now);
         if (r.faceLandmarks.length) {
-          S.faces = r.faceLandmarks.map((lm, i) => smooth(S.faces[i], measure(lm, r.faceBlendshapes && r.faceBlendshapes[i], W, H)));
+          const prevs = S.faces.slice();
+          S.faces = r.faceLandmarks.map((lm, i) => {
+            const nx = lm[1].x * W, ny = lm[1].y * H;
+            let best = -1, bd = Infinity;
+            prevs.forEach((f, j) => { if (!f) return; const d = Math.hypot(f.x - nx, f.y - ny); if (d < bd && d < f.s) { bd = d; best = j; } });
+            const prev = best >= 0 ? prevs[best] : null; if (best >= 0) prevs[best] = null;
+            const cal = prev ? prev.cal : { oA: .3, oB: .3, gx0: 0, p0: .45 };
+            cal.gain = S.gain;
+            const f = smooth(prev, measure(lm, r.faceBlendshapes && r.faceBlendshapes[i], W, H, cal));
+            f.cal = cal; return f;
+          });
           S.lastSeen = now;
         }
-      } catch {}
+      } catch (e) { console.warn(e); }
     }
     const safe = S.faces.length && now - S.lastSeen < 120;
     ctx.save();
