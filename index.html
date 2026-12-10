@@ -6,7 +6,9 @@
 <meta name="theme-color" content="#111318">
 <title>Caméra Avatar</title>
 <link rel="manifest" href="manifest.json">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script>addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__bip = e; dispatchEvent(new Event('bip')); });</script>
 <style>
 :root{--bg:#111318;--ink:#f3f4f7;--muted:#9aa0ad;--accent:#ff3b5c;--chip:#1d2029}
 *{box-sizing:border-box;min-width:0}
@@ -30,6 +32,7 @@ header h1{font-size:18px;margin:0;flex:1}
 #start p{color:var(--muted);max-width:32em;margin:8px auto 20px}
 #start h2{font-size:28px;margin:12px 0 0}
 .primary{background:var(--accent);padding:14px 26px;border-radius:999px;font-weight:600;font-size:17px}
+.ghost{background:transparent;border:2px solid #3a3f4f;padding:10px 20px;border-radius:999px;font-size:15px;min-height:44px}
 footer{padding:8px 0 12px;display:grid;gap:8px}
 #avatars{display:flex;gap:10px;overflow-x:auto;padding:4px 12px;scroll-snap-type:x mandatory;scrollbar-width:none}
 #avatars::-webkit-scrollbar{display:none}
@@ -69,10 +72,11 @@ input[type=range]{flex:1;accent-color:var(--accent);height:44px}
     <div class="msg" id="rec">00:00</div>
     <div id="start">
       <div>
-        <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true"><rect x="8" y="12" width="80" height="72" rx="22" fill="#9fb3c8"/><rect x="22" y="34" width="18" height="14" rx="5" fill="#00e5ff"/><rect x="56" y="34" width="18" height="14" rx="5" fill="#00e5ff"/><rect x="30" y="60" width="36" height="9" rx="3" fill="#263445"/><line x1="48" y1="12" x2="48" y2="2" stroke="#5b6f86" stroke-width="4"/><circle cx="48" cy="4" r="4" fill="#ff3b5c"/></svg>
+        <img src="icon-192.png" width="96" height="96" alt="" style="border-radius:22px">
         <h2>Filme-toi, l'avatar garde ton visage secret</h2>
         <p>Ton visage est remplacé par un avatar en direct. Si le visage n'est plus détecté, toute l'image est floutée. Rien n'est envoyé sur Internet : tout se passe dans le téléphone.</p>
         <button class="primary" id="go">Démarrer la caméra</button>
+        <p><button class="ghost" id="install" hidden>Installer l'appli sur le téléphone</button></p>
         <p id="status" aria-live="polite"></p>
       </div>
     </div>
@@ -151,7 +155,90 @@ function brow(c, x, y, w, s, p, color, lw) {
   c.beginPath(); c.moveTo(ix, iy); c.quadraticCurveTo(x, Math.min(iy, oy) - w * .18, ox, oy);
   c.strokeStyle = color; c.lineWidth = lw; c.lineCap = 'round'; c.stroke();
 }
+// Avatar dessiné (image) : positions mesurées sur l'image avec le détecteur de visage
+const GAMER = {
+  src: 'avatars/gamer.png', cx: 267.5, cy: 386.5, unit: 262.8,
+  eyes: [{ x: 199, y: 356, w: 56, h: 26, t: .16 }, { x: 328, y: 356, w: 56, h: 26, t: -.18 }],
+  mouth: { x: 263, y: 477, w: 118 }, skin: '#e9a77f', skinM: '#e3a07a'
+};
+GAMER.img = new Image();
+GAMER.img.onload = () => {
+  const im = GAMER.img, cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
+  const x = cv.getContext('2d', { willReadFrequently: true }); x.drawImage(im, 0, 0);
+  const avgAt = pts => { let r = 0, g = 0, b = 0, n = 0; for (const [px, py] of pts) { const d = x.getImageData(px - 2, py - 2, 5, 5).data; for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; } } return `rgb(${r / n | 0},${g / n | 0},${b / n | 0})`; };
+  try {
+    GAMER.skin = avgAt([[199, 392], [328, 392]]);
+    // « Bouche effacée » : peau reconstruite colonne par colonne entre la zone sous le nez et le menton
+    const R0 = { x: 194, y: 440, w: 144, h: 62 }, src = x.getImageData(R0.x, 440, R0.w, 62).data;
+    const px = (X, Y) => { const i = ((Y - 440) * R0.w + (X - R0.x)) * 4; return [src[i], src[i + 1], src[i + 2]]; };
+    const avgRows = (X, ys) => ys.map(y => px(X, y)).reduce((a, b) => a.map((v, k) => v + b[k] / ys.length), [0, 0, 0]);
+    const nm = document.createElement('canvas'); nm.width = R0.w; nm.height = R0.h;
+    const nx = nm.getContext('2d'), out = nx.createImageData(R0.w, R0.h);
+    for (let cx = 0; cx < R0.w; cx++) {
+      const X = R0.x + cx, top = avgRows(X, [444, 445, 446]), bot = avgRows(Math.min(X, 312), [495, 496, 497]);
+      for (let cy = 0; cy < R0.h; cy++) {
+        const Y = R0.y + cy, t = cl((Y - 446) / 49), i = (cy * R0.w + cx) * 4;
+        const d = Math.hypot((X - 265) / 70, (Y - 470) / 27);
+        for (let k = 0; k < 3; k++) out.data[i + k] = top[k] + (bot[k] - top[k]) * t;
+        out.data[i + 3] = X > 315 && Y > 482 ? 0 : 255 * cl((1.12 - d) / .12);
+      }
+    }
+    nx.putImageData(out, 0, 0); GAMER.noMouth = nm; GAMER.R0 = R0;
+  } catch {}
+  GAMER.ready = true; if (typeof thumbs === 'function') thumbs();
+};
+GAMER.img.src = GAMER.src;
 const AV = {
+  gamer(c, r, p) {
+    const G = GAMER;
+    if (!G.ready) { ell(c, 0, 0, 1.05 * r, 1.05 * r, '#3a3f4f'); return; }
+    const k = r / G.unit;
+    c.save(); c.scale(k, k); c.translate(-G.cx, -G.cy);
+    c.drawImage(G.img, 0, 0);
+    // Bouche : sourire d'origine, neutre, ouverte ou en O selon l'expression
+    const m = G.mouth, open = cl((p.jaw - .08) / .92), neutral = cl((.35 - p.smile) / .35);
+    const patch = Math.max(neutral, cl(p.pucker * 1.6), cl(open * 5));
+    c.save(); c.beginPath(); c.rect(0, 0, 600, 700); c.rect(316, 483, 70, 60); c.clip('evenodd');
+    if (patch > .01 && G.noMouth) { c.globalAlpha = patch; c.drawImage(G.noMouth, G.R0.x, G.R0.y); c.globalAlpha = 1; }
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    if (open > 0) {
+      const hw = Math.min(55, m.w / 2 * (.78 + .2 * cl(p.smile) - .35 * p.pucker)), h = 6 + open * 50, y0 = 464 - cl(p.smile) * 3;
+      const path = () => { c.beginPath(); c.moveTo(m.x - hw, y0); c.quadraticCurveTo(m.x, y0 - 10, m.x + hw, y0); c.quadraticCurveTo(m.x, y0 + h * 1.6, m.x - hw, y0); c.closePath(); };
+      c.save(); c.globalAlpha = cl(open * 5); path(); c.fillStyle = '#3b1010'; c.fill(); c.clip();
+      c.fillStyle = '#f7f3ee'; c.fillRect(m.x - hw, y0 - 10, hw * 2, 10 + Math.min(13, h * .3));
+      ell(c, m.x, y0 + h * 1.05, hw * .6, h * .42, '#d9606a');
+      c.restore();
+      c.save(); c.globalAlpha = cl(open * 5); path(); c.strokeStyle = '#2a1410'; c.lineWidth = 3.5; c.stroke(); c.restore();
+    } else if (p.pucker > .3) {
+      c.save(); c.globalAlpha = cl((p.pucker - .3) * 3);
+      ell(c, m.x, m.y, 9 + 6 * (1 - p.pucker), 11, '#3b1010');
+      c.beginPath(); c.ellipse(m.x, m.y, 12 + 6 * (1 - p.pucker), 14, 0, 0, 7); c.strokeStyle = '#b5584a'; c.lineWidth = 5; c.stroke();
+      c.restore();
+    } else if (neutral > .01) {
+      c.save(); c.globalAlpha = neutral; const sm = p.smile;
+      c.beginPath(); c.moveTo(m.x - m.w * .3, 467 - sm * 8); c.quadraticCurveTo(m.x, 472 + sm * 10, m.x + m.w * .3, 467 - sm * 8);
+      c.strokeStyle = '#4a1c14'; c.lineWidth = 4; c.stroke();
+      c.beginPath(); c.moveTo(m.x - m.w * .13, 484); c.quadraticCurveTo(m.x, 489, m.x + m.w * .13, 484); c.strokeStyle = 'rgba(160,80,60,.45)'; c.lineWidth = 3.5; c.stroke();
+      c.restore();
+    }
+    c.restore();
+    // Paupières
+    G.eyes.forEach((e, i) => {
+      const b = i ? p.eB : p.eA; if (b < .06) return;
+      const rx = e.w / 2 * 1.15, ry = e.h / 2 * 1.3;
+      c.save(); c.translate(e.x, e.y); c.rotate(e.t);
+      c.beginPath(); c.ellipse(0, 0, rx, ry, 0, 0, 7); c.clip();
+      const lid = -ry + 2 * ry * Math.min(1, b * 1.1);
+      c.fillStyle = G.skin; c.fillRect(-rx - 2, -ry - 2, rx * 2 + 4, lid + ry + 2);
+      c.restore();
+      c.save(); c.translate(e.x, e.y); c.rotate(e.t); c.strokeStyle = '#2a1712'; c.lineWidth = 4;
+      c.beginPath();
+      if (b > .85) { c.moveTo(-rx * .95, -2); c.quadraticCurveTo(0, ry * .55, rx * .95, -2); }
+      else { const hw = rx * Math.sqrt(Math.max(0, 1 - (lid / ry) ** 2)); c.moveTo(-hw, lid); c.quadraticCurveTo(0, lid + 3, hw, lid); }
+      c.stroke(); c.restore();
+    });
+    c.restore();
+  },
   renard(c, r, p) {
     const k = p.yaw * .14 * r, kv = p.pitch * .08 * r;
     for (const s of [-1, 1]) {
@@ -319,7 +406,7 @@ const AV = {
   }
 };
 window.AvatarDebug = { AV, S };
-const NAMES = { renard: 'Renard', ours: 'Ours mécanique', robot: 'Robot', chat: 'Chat', alien: 'Alien', panda: 'Panda', ninja: 'Ninja', photo: 'Mon image' };
+const NAMES = { gamer: 'Gamer', renard: 'Renard', ours: 'Ours mécanique', robot: 'Robot', chat: 'Chat', alien: 'Alien', panda: 'Panda', ninja: 'Ninja', photo: 'Mon image' };
 
 /* ---------- Choix d'avatar ---------- */
 try { const d = localStorage.getItem('avatar-img'); if (d) { const i = new Image(); i.onload = () => { S.img = i; thumbs(); }; i.src = d; } } catch {}
@@ -527,6 +614,12 @@ $('recbtn').addEventListener('click', async () => {
   timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('rec').textContent = `${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }, 500);
   try { wake = await navigator.wakeLock.request('screen'); } catch {}
 });
+/* ---------- Application installable (PWA) ---------- */
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+const showInstall = () => { $('install').hidden = !window.__bip || matchMedia('(display-mode: standalone)').matches; };
+addEventListener('bip', showInstall); showInstall();
+$('install').addEventListener('click', async () => { const e = window.__bip; if (!e) return; e.prompt(); try { await e.userChoice; } catch {} window.__bip = null; showInstall(); });
+addEventListener('appinstalled', () => { window.__bip = null; showInstall(); });
 $('share').addEventListener('click', async () => { try { await navigator.share({ files: [S.file], title: 'Ma vidéo avatar' }); } catch {} });
 $('close').addEventListener('click', () => { $('sheet').style.display = 'none'; $('preview').pause(); URL.revokeObjectURL($('preview').src); });
 </script>

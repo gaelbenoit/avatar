@@ -3,7 +3,7 @@
 Petite application web pour se filmer avec un avatar animé à la place du visage.
 
 - Le visage est détecté en direct dans le téléphone (MediaPipe Face Landmarker) ; rien n'est envoyé sur Internet.
-- Avatars : renard, ours mécanique, robot, chat, alien, panda, ninja, ou une image choisie dans la galerie (bouton « + »).
+- Avatars : gamer (dessin animé : yeux qui clignent, bouche qui s'ouvre), renard, ours mécanique, robot, chat, alien, panda, ninja, ou une image choisie dans la galerie (bouton « + »).
 - L'avatar suit la tête et reproduit les expressions : clignements (chaque œil séparément), regard,
   ouverture de la bouche, sourire / moue, bouche en « O », sourcils levés ou froncés.
 - Le curseur « Expressions » amplifie ou atténue les mouvements du visage. Les sourcils et le regard
@@ -14,7 +14,11 @@ Petite application web pour se filmer avec un avatar animé à la place du visag
 
 ## Utilisation
 
-La page doit être ouverte en **https** (obligatoire pour la caméra). Une fois en ligne, l'ouvrir dans Chrome sur Android,
-puis menu ⋮ → « Ajouter à l'écran d'accueil » pour l'avoir comme une appli.
+Adresse : https://gaelbenoit.github.io/avatar/ (https obligatoire pour la caméra).
 
-Fichiers : `index.html` (toute l'application), `manifest.json`, `icon.svg`.
+**Installer comme une appli (Android, Chrome)** : ouvrir l'adresse, puis toucher « Installer l'appli sur le téléphone »
+sur l'écran d'accueil de l'appli, ou menu ⋮ → « Installer l'application ». Elle apparaît alors avec son icône,
+s'ouvre en plein écran et **fonctionne sans Internet** après la première ouverture.
+
+Fichiers : `index.html` (toute l'application), `sw.js` (fonctionnement hors connexion), `manifest.json`,
+icônes `icon-*.png`, `avatars/` (avatars en image).
