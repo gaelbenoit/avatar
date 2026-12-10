@@ -1,5 +1,5 @@
 // Service worker : garde l'appli et le détecteur de visage sur le téléphone pour fonctionner sans Internet.
-const CACHE = 'avatar-v5';
+const CACHE = 'avatar-v6';
 const SHELL = ['./', 'index.html', 'manifest.json', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'avatars/gamer.png'];
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
 const HEAVY = [

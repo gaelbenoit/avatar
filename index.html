@@ -159,8 +159,13 @@ function brow(c, x, y, w, s, p, color, lw) {
 const GAMER = {
   src: 'avatars/gamer.png', cx: 267.5, cy: 386.5, unit: 262.8,
   eyes: [{ x: 199, y: 356, w: 56, h: 26, t: .16 }, { x: 328, y: 356, w: 56, h: 26, t: -.18 }],
-  mouth: { x: 263, y: 477, w: 118 }, skin: '#e9a77f', skinM: '#e3a07a'
+  mouth: { x: 263, y: 477, w: 118 }, skin: '#e9a77f',
+  // Contour de la mâchoire (sous la ligne de la bouche) et micro du casque, en pixels de l'image
+  jawPoly: [[158, 470], [163, 482], [176, 500], [192, 518], [206, 531], [219, 544], [237, 553], [259, 557], [282, 554], [300, 545], [317, 533], [333, 520], [352, 503], [368, 485], [376, 470]],
+  mic: [[311, 494], [316, 483], [333, 476], [357, 476], [392, 452], [404, 444], [420, 452], [418, 466], [372, 494], [362, 510], [343, 521], [322, 518], [312, 507]]
 };
+const shrink = (pts, n) => pts.map(([a, b]) => { const dx = a - 265, dy = b - 420, l = Math.hypot(dx, dy) || 1; return [a - dx / l * n, b - dy / l * n]; });
+GAMER.edge = shrink(GAMER.jawPoly, 3).filter(([px, py]) => px >= 296 && py > 474);
 GAMER.img = new Image();
 GAMER.img.onload = () => {
   const im = GAMER.img, cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height;
@@ -184,6 +189,16 @@ GAMER.img.onload = () => {
       }
     }
     nx.putImageData(out, 0, 0); GAMER.noMouth = nm; GAMER.R0 = R0;
+    // Mâchoire articulée : image sans bouche (comp) et pièce du bas du visage (jawPc) qui descend quand la bouche s'ouvre
+    const W = im.width, H = im.height, poly = (ctx, pts) => { ctx.beginPath(); pts.forEach(([a, b], i) => i ? ctx.lineTo(a, b) : ctx.moveTo(a, b)); ctx.closePath(); };
+    const comp = document.createElement('canvas'); comp.width = W; comp.height = H;
+    const cc = comp.getContext('2d'); cc.drawImage(im, 0, 0);
+    cc.save(); cc.beginPath(); cc.rect(0, 0, W, H); cc.rect(316, 483, 70, 60); cc.clip('evenodd'); cc.drawImage(nm, R0.x, R0.y); cc.restore();
+    const jp = document.createElement('canvas'); jp.width = W; jp.height = H;
+    const jc = jp.getContext('2d'); poly(jc, GAMER.jawPoly); jc.clip(); jc.drawImage(comp, 0, 0);
+    // Sous le micro : on efface le micro de la pièce mobile (peau à l'intérieur, transparent à l'extérieur du contour)
+    jc.save(); poly(jc, GAMER.mic); jc.clip(); jc.clearRect(0, 0, W, H); poly(jc, shrink(GAMER.jawPoly, 6)); jc.fillStyle = avgAt([[298, 500], [302, 506]]); jc.fill(); jc.restore();
+    GAMER.comp = comp; GAMER.jawPc = jp;
   } catch {}
   GAMER.ready = true; if (typeof thumbs === 'function') thumbs();
 };
@@ -201,14 +216,22 @@ const AV = {
     c.save(); c.beginPath(); c.rect(0, 0, 600, 700); c.rect(316, 483, 70, 60); c.clip('evenodd');
     if (patch > .01 && G.noMouth) { c.globalAlpha = patch; c.drawImage(G.noMouth, G.R0.x, G.R0.y); c.globalAlpha = 1; }
     c.lineCap = 'round'; c.lineJoin = 'round';
-    if (open > 0) {
-      const hw = Math.min(55, m.w / 2 * (.78 + .2 * cl(p.smile) - .35 * p.pucker)), h = 6 + open * 50, y0 = 464 - cl(p.smile) * 3;
-      const path = () => { c.beginPath(); c.moveTo(m.x - hw, y0); c.quadraticCurveTo(m.x, y0 - 10, m.x + hw, y0); c.quadraticCurveTo(m.x, y0 + h * 1.6, m.x - hw, y0); c.closePath(); };
-      c.save(); c.globalAlpha = cl(open * 5); path(); c.fillStyle = '#3b1010'; c.fill(); c.clip();
-      c.fillStyle = '#f7f3ee'; c.fillRect(m.x - hw, y0 - 10, hw * 2, 10 + Math.min(13, h * .3));
-      ell(c, m.x, y0 + h * 1.05, hw * .6, h * .42, '#d9606a');
+    if (open > 0 && G.jawPc) {
+      c.restore(); c.save();
+      // Le bas du visage descend (couvre le menton quand la bouche s'ouvre) ; l'espace est comblé en étirant la ligne de la bouche
+      const d = open * 58, a = cl(open * 5);
+      c.drawImage(G.comp, 152, 466, 221, 4, 152, 466, 221, d + 6);
+      c.drawImage(G.jawPc, 0, d);
+      c.beginPath(); G.edge.forEach(([px, py], i) => i ? c.lineTo(px, py + d) : c.moveTo(px, py + d));
+      c.strokeStyle = '#1a0f0b'; c.lineWidth = 5; c.stroke();
+      const hw = Math.min(55, m.w / 2 * (.78 + .2 * cl(p.smile) - .35 * p.pucker)), y0 = 464 - cl(p.smile) * 3, bot = 474 + d;
+      const path = () => { c.beginPath(); c.moveTo(m.x - hw, y0); c.quadraticCurveTo(m.x, y0 - 10, m.x + hw, y0); c.quadraticCurveTo(m.x + hw * .9, bot, m.x, bot); c.quadraticCurveTo(m.x - hw * .9, bot, m.x - hw, y0); c.closePath(); };
+      c.save(); c.globalAlpha = a; path(); c.fillStyle = '#3b1010'; c.fill(); c.clip();
+      c.fillStyle = '#f7f3ee'; c.fillRect(m.x - hw, y0 - 10, hw * 2, 10 + Math.min(13, (bot - y0) * .3));
+      ell(c, m.x, bot - (bot - y0) * .22, hw * .6, (bot - y0) * .35, '#d9606a');
       c.restore();
-      c.save(); c.globalAlpha = cl(open * 5); path(); c.strokeStyle = '#2a1410'; c.lineWidth = 3.5; c.stroke(); c.restore();
+      c.save(); c.globalAlpha = a; path(); c.strokeStyle = '#2a1410'; c.lineWidth = 3.5; c.stroke(); c.restore();
+      c.save(); c.beginPath(); G.mic.forEach(([px, py], i) => i ? c.lineTo(px, py) : c.moveTo(px, py)); c.closePath(); c.clip(); c.drawImage(G.img, 0, 0); c.restore();
     } else if (p.pucker > .3) {
       c.save(); c.globalAlpha = cl((p.pucker - .3) * 3);
       ell(c, m.x, m.y, 9 + 6 * (1 - p.pucker), 11, '#3b1010');
