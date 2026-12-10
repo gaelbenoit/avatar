@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111318">
+<title>Caméra Avatar</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{--bg:#111318;--ink:#f3f4f7;--muted:#9aa0ad;--accent:#ff3b5c;--chip:#1d2029}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button,label.btn{font:inherit;color:inherit;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#app{position:fixed;inset:0;display:grid;grid-template-rows:auto 1fr auto;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;align-items:center;gap:8px;padding:8px 12px}
+header h1{font-size:18px;margin:0;flex:1}
+.round{width:44px;height:44px;border-radius:50%;background:var(--chip);display:grid;place-items:center}
+.round svg{width:24px;height:24px}
+#stage{position:relative;overflow:hidden;background:#000}
+#out{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#cam{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none}
+.msg{position:absolute;left:50%;transform:translateX(-50%);background:rgba(0,0,0,.72);padding:8px 14px;border-radius:999px;font-size:14px;white-space:nowrap}
+#warn{top:12px;background:rgba(200,30,50,.85);display:none}
+#rec{top:12px;display:none}
+#rec::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--accent);margin-right:8px;animation:blink 1s infinite}
+@keyframes blink{50%{opacity:.2}}
+@media (prefers-reduced-motion:reduce){#rec::before{animation:none}}
+#start{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;background:var(--bg)}
+#start p{color:var(--muted);max-width:32em;margin:8px auto 20px}
+#start h2{font-size:28px;margin:12px 0 0}
+.primary{background:var(--accent);padding:14px 26px;border-radius:999px;font-weight:600;font-size:17px}
+footer{padding:8px 0 12px;display:grid;gap:8px}
+#avatars{display:flex;gap:10px;overflow-x:auto;padding:4px 12px;scroll-snap-type:x mandatory;scrollbar-width:none}
+#avatars::-webkit-scrollbar{display:none}
+.av{flex:none;width:64px;height:64px;border-radius:16px;background:var(--chip);display:grid;place-items:center;scroll-snap-align:start;outline:3px solid transparent;position:relative}
+.av canvas{width:52px;height:52px}
+.av[aria-pressed=true]{outline-color:var(--accent)}
+.av span{font-size:28px;line-height:1}
+.row{display:flex;align-items:center;gap:14px;padding:0 16px}
+.row label{font-size:14px;color:var(--muted)}
+input[type=range]{flex:1;accent-color:var(--accent);height:44px}
+#recbtn{width:76px;height:76px;border-radius:50%;background:transparent;border:5px solid #fff;display:grid;place-items:center;margin:0 auto}
+#recbtn i{width:56px;height:56px;border-radius:50%;background:var(--accent);transition:all .2s}
+#recbtn.on i{width:30px;height:30px;border-radius:8px}
+#recbtn:disabled{opacity:.4}
+.controls{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 16px}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;place-items:center;padding:16px;z-index:5}
+#sheet .card{background:var(--chip);border-radius:20px;padding:16px;width:min(420px,100%);display:grid;gap:12px}
+#sheet video{width:100%;max-height:55vh;border-radius:12px;background:#000}
+#sheet .btns{display:flex;gap:10px;flex-wrap:wrap}
+#sheet .btns>*{flex:1 1 120px;text-align:center;padding:12px;border-radius:12px;background:#2b2f3b;text-decoration:none;color:inherit}
+#sheet .btns .primary{background:var(--accent)}
+:focus-visible{outline:3px solid #7cc4ff;outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Caméra Avatar</h1>
+    <button class="round" id="flip" aria-label="Changer de caméra" title="Changer de caméra">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7h-3l-2-3H9L7 7H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h16a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1z"/><path d="M9 13a3 3 0 0 1 5.2-2M15 13a3 3 0 0 1-5.2 2"/><path d="M14 9v2h-2M10 17v-2h2"/></svg>
+    </button>
+  </header>
+  <div id="stage">
+    <video id="cam" playsinline muted></video>
+    <canvas id="out"></canvas>
+    <div class="msg" id="warn">Visage non détecté : image floutée</div>
+    <div class="msg" id="rec">00:00</div>
+    <div id="start">
+      <div>
+        <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true"><rect x="8" y="12" width="80" height="72" rx="22" fill="#9fb3c8"/><rect x="22" y="34" width="18" height="14" rx="5" fill="#00e5ff"/><rect x="56" y="34" width="18" height="14" rx="5" fill="#00e5ff"/><rect x="30" y="60" width="36" height="9" rx="3" fill="#263445"/><line x1="48" y1="12" x2="48" y2="2" stroke="#5b6f86" stroke-width="4"/><circle cx="48" cy="4" r="4" fill="#ff3b5c"/></svg>
+        <h2>Filme-toi, l'avatar garde ton visage secret</h2>
+        <p>Ton visage est remplacé par un avatar en direct. Si le visage n'est plus détecté, toute l'image est floutée. Rien n'est envoyé sur Internet : tout se passe dans le téléphone.</p>
+        <button class="primary" id="go">Démarrer la caméra</button>
+        <p id="status" aria-live="polite"></p>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <div id="avatars" role="group" aria-label="Choix de l'avatar"></div>
+    <div class="row"><label for="size">Taille</label><input type="range" id="size" min="1.3" max="2.6" step="0.05" value="1.8"></div>
+    <div class="controls"><span></span><button id="recbtn" aria-label="Enregistrer" disabled><i></i></button><span></span></div>
+  </footer>
+</div>
+<div id="sheet" role="dialog" aria-modal="true" aria-label="Vidéo enregistrée">
+  <div class="card">
+    <video id="preview" controls playsinline></video>
+    <div class="btns">
+      <button id="share" class="primary">Partager / Enregistrer</button>
+      <a id="dl" download>Télécharger</a>
+      <button id="close">Fermer</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="pick" accept="image/*" hidden>
+
+<script type="module">
+const VERSION = '0.10.14';
+const $ = id => document.getElementById(id);
+const video = $('cam'), out = $('out'), ctx = out.getContext('2d');
+const small = document.createElement('canvas'), sctx = small.getContext('2d');
+const S = { facing: 'user', avatar: 'robot', scale: 1.8, landmarker: null, stream: null, faces: [], lastSeen: 0, lastT: -1, rec: null, img: null };
+
+/* ---------- Avatars (dessinés autour de l'origine, rayon r) ---------- */
+const P0 = { jaw: 0, bl: 0, br: 0, yaw: 0 };
+function ell(c, x, y, rx, ry, fill, rot = 0) { c.beginPath(); c.ellipse(x, y, Math.max(rx, .5), Math.max(ry, .5), rot, 0, 7); c.fillStyle = fill; c.fill(); }
+function rr(c, x, y, w, h, rad, fill) { c.beginPath(); c.roundRect(x, y, w, h, rad); c.fillStyle = fill; c.fill(); }
+const AV = {
+  robot(c, r, p) {
+    const k = p.yaw * .15 * r;
+    c.strokeStyle = '#5b6f86'; c.lineWidth = .07 * r;
+    c.beginPath(); c.moveTo(0, -r); c.lineTo(0, -1.25 * r); c.stroke();
+    ell(c, 0, -1.28 * r, .11 * r, .11 * r, '#ff3b5c');
+    rr(c, -1.13 * r, -.28 * r, .2 * r, .56 * r, .06 * r, '#5b6f86');
+    rr(c, .93 * r, -.28 * r, .2 * r, .56 * r, .06 * r, '#5b6f86');
+    rr(c, -r, -r, 2 * r, 2 * r, .3 * r, '#9fb3c8');
+    rr(c, -.82 * r, -.82 * r, 1.64 * r, 1.64 * r, .22 * r, '#b7c8da');
+    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
+      rr(c, s * .38 * r - .24 * r + k, -.38 * r, .48 * r, .36 * r, .1 * r, '#1c2733');
+      const h = Math.max(.04, .24 * (1 - b)) * r;
+      rr(c, s * .38 * r - .16 * r + k, -.2 * r - h / 2, .32 * r, h, .06 * r, '#00e5ff');
+    }
+    const mh = (.12 + p.jaw * .38) * r;
+    rr(c, -.42 * r + k, .32 * r, .84 * r, mh, .06 * r, '#263445');
+    c.strokeStyle = '#7d93ab'; c.lineWidth = .04 * r;
+    for (let i = 1; i < 5; i++) { const x = -.42 * r + i * .168 * r + k; c.beginPath(); c.moveTo(x, .32 * r); c.lineTo(x, .32 * r + mh); c.stroke(); }
+  },
+  chat(c, r, p) {
+    const k = p.yaw * .15 * r;
+    for (const s of [-1, 1]) {
+      c.beginPath(); c.moveTo(s * .95 * r, -.2 * r); c.lineTo(s * .85 * r, -1.25 * r); c.lineTo(s * .2 * r, -.85 * r); c.closePath(); c.fillStyle = '#e8892b'; c.fill();
+      c.beginPath(); c.moveTo(s * .78 * r, -.45 * r); c.lineTo(s * .76 * r, -1.02 * r); c.lineTo(s * .4 * r, -.8 * r); c.closePath(); c.fillStyle = '#f7b7c3'; c.fill();
+    }
+    ell(c, 0, 0, 1.05 * r, r, '#f4a340');
+    ell(c, 0, -.55 * r, .25 * r, .18 * r, '#e8892b');
+    ell(c, k, .38 * r, .55 * r, .4 * r, '#fff3e3');
+    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
+      ell(c, s * .4 * r + k, -.15 * r, .2 * r, .22 * r * Math.max(.1, 1 - b), '#7bd36b');
+      if (b < .6) ell(c, s * .4 * r + k, -.15 * r, .06 * r, .17 * r * (1 - b), '#1a1a1a');
+    }
+    c.beginPath(); c.moveTo(-.1 * r + k, .15 * r); c.lineTo(.1 * r + k, .15 * r); c.lineTo(k, .27 * r); c.closePath(); c.fillStyle = '#ff7a9a'; c.fill();
+    ell(c, k, .45 * r, .16 * r, (.04 + p.jaw * .26) * r, '#7a2b3a');
+    c.strokeStyle = '#5a3a1a'; c.lineWidth = .025 * r;
+    for (const s of [-1, 1]) for (const d of [-.08, .04, .16]) { c.beginPath(); c.moveTo(s * .3 * r + k, (.32 + d / 2) * r); c.lineTo(s * 1.05 * r + k, (.25 + d) * r); c.stroke(); }
+  },
+  alien(c, r, p) {
+    const k = p.yaw * .18 * r;
+    ell(c, 0, -.05 * r, 1.02 * r, 1.12 * r, '#78d64b');
+    ell(c, -.25 * r, -.55 * r, .25 * r, .12 * r, '#9be86f', -.4);
+    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
+      ell(c, s * .42 * r + k, -.1 * r, .34 * r, .2 * r * Math.max(.08, 1 - b), '#101418', s * .45);
+      if (b < .5) ell(c, s * .34 * r + k, -.16 * r, .07 * r, .04 * r, '#ffffff');
+    }
+    ell(c, k, .55 * r, .14 * r, (.03 + p.jaw * .2) * r, '#2e5a1c');
+  },
+  panda(c, r, p) {
+    const k = p.yaw * .15 * r;
+    ell(c, -.72 * r, -.78 * r, .32 * r, .32 * r, '#1d1d1f'); ell(c, .72 * r, -.78 * r, .32 * r, .32 * r, '#1d1d1f');
+    ell(c, 0, 0, 1.05 * r, r, '#fbfbf8');
+    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
+      ell(c, s * .4 * r + k, -.12 * r, .22 * r, .3 * r, '#1d1d1f', s * -.5);
+      ell(c, s * .38 * r + k, -.14 * r, .08 * r, .08 * r * Math.max(.1, 1 - b), '#ffffff');
+    }
+    ell(c, k, .25 * r, .14 * r, .09 * r, '#1d1d1f');
+    ell(c, k, .5 * r, .13 * r, (.03 + p.jaw * .22) * r, '#c2405a');
+    ell(c, -.62 * r + k, .35 * r, .12 * r, .07 * r, '#ffc0cb'); ell(c, .62 * r + k, .35 * r, .12 * r, .07 * r, '#ffc0cb');
+  },
+  ninja(c, r, p) {
+    const k = p.yaw * .15 * r;
+    c.strokeStyle = '#d4202f'; c.lineWidth = .14 * r; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(.8 * r, -.45 * r); c.quadraticCurveTo(1.3 * r, -.6 * r, 1.4 * r, -.1 * r); c.stroke();
+    c.beginPath(); c.moveTo(.8 * r, -.4 * r); c.quadraticCurveTo(1.2 * r, -.2 * r, 1.15 * r, .2 * r); c.stroke();
+    ell(c, 0, 0, 1.02 * r, 1.05 * r, '#22263a');
+    rr(c, -1.02 * r, -.62 * r, 2.04 * r, .22 * r, .05 * r, '#d4202f');
+    rr(c, -.75 * r + k, -.32 * r, 1.5 * r, .4 * r, .2 * r, '#e7b98a');
+    for (const [s, b] of [[-1, p.bl], [1, p.br]]) {
+      ell(c, s * .33 * r + k, -.12 * r, .15 * r, .1 * r * Math.max(.1, 1 - b), '#fff');
+      if (b < .6) ell(c, s * .33 * r + k, -.12 * r, .06 * r, .06 * r * (1 - b), '#151515');
+    }
+    c.strokeStyle = '#151a2a'; c.lineWidth = .04 * r;
+    c.beginPath(); c.moveTo(-.5 * r + k, (.45 + p.jaw * .12) * r); c.quadraticCurveTo(k, (.5 + p.jaw * .3) * r, .5 * r + k, (.45 + p.jaw * .12) * r); c.stroke();
+  },
+  photo(c, r) {
+    ell(c, 0, 0, 1.05 * r, 1.05 * r, '#3a3f4f');
+    if (!S.img) return;
+    c.save(); c.beginPath(); c.ellipse(0, 0, 1.05 * r, 1.05 * r, 0, 0, 7); c.clip();
+    const im = S.img, q = Math.max(2.1 * r / im.width, 2.1 * r / im.height);
+    c.drawImage(im, -im.width * q / 2, -im.height * q / 2, im.width * q, im.height * q);
+    c.restore();
+  }
+};
+const NAMES = { robot: 'Robot', chat: 'Chat', alien: 'Alien', panda: 'Panda', ninja: 'Ninja', photo: 'Mon image' };
+
+/* ---------- Choix d'avatar ---------- */
+try { const d = localStorage.getItem('avatar-img'); if (d) { const i = new Image(); i.onload = () => { S.img = i; thumbs(); }; i.src = d; } } catch {}
+try { S.avatar = localStorage.getItem('avatar-choice') || 'robot'; S.scale = +(localStorage.getItem('avatar-scale') || 1.8); $('size').value = S.scale; } catch {}
+if (!AV[S.avatar]) S.avatar = 'robot';
+function thumbs() {
+  $('avatars').innerHTML = Object.keys(AV).map(k => `<button class="av" data-k="${k}" aria-pressed="${k === S.avatar}" aria-label="${NAMES[k]}" title="${NAMES[k]}">${k === 'photo' && !S.img ? '<span>+</span>' : '<canvas width="104" height="104"></canvas>'}</button>`).join('');
+  for (const b of $('avatars').children) {
+    const cv = b.querySelector('canvas'); if (!cv) continue;
+    const c = cv.getContext('2d'); c.translate(52, 58); AV[b.dataset.k](c, 34, P0);
+  }
+}
+thumbs();
+$('avatars').addEventListener('click', e => {
+  const b = e.target.closest('.av'); if (!b) return;
+  if (b.dataset.k === 'photo' && (!S.img || S.avatar === 'photo')) { $('pick').click(); if (!S.img) return; }
+  S.avatar = b.dataset.k; try { localStorage.setItem('avatar-choice', S.avatar); } catch {}
+  thumbs();
+});
+$('pick').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const i = new Image();
+  i.onload = () => {
+    const cv = document.createElement('canvas'), q = Math.min(1, 512 / Math.max(i.width, i.height));
+    cv.width = i.width * q; cv.height = i.height * q; cv.getContext('2d').drawImage(i, 0, 0, cv.width, cv.height);
+    const d = cv.toDataURL('image/jpeg', .9);
+    try { localStorage.setItem('avatar-img', d); } catch {}
+    const j = new Image(); j.onload = () => { S.img = j; S.avatar = 'photo'; try { localStorage.setItem('avatar-choice', 'photo'); } catch {} thumbs(); }; j.src = d;
+    URL.revokeObjectURL(i.src);
+  };
+  i.src = URL.createObjectURL(f); e.target.value = '';
+});
+$('size').addEventListener('input', e => { S.scale = +e.target.value; try { localStorage.setItem('avatar-scale', S.scale); } catch {} });
+
+/* ---------- Caméra et détection ---------- */
+async function loadModel() {
+  $('status').textContent = 'Chargement du détecteur de visage…';
+  const { FaceLandmarker, FilesetResolver } = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/vision_bundle.mjs`);
+  const files = await FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${VERSION}/wasm`);
+  const opts = d => ({ baseOptions: { modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task', delegate: d }, runningMode: 'VIDEO', numFaces: 4, outputFaceBlendshapes: true, minFaceDetectionConfidence: .4, minFacePresenceConfidence: .4, minTrackingConfidence: .4 });
+  try { return await FaceLandmarker.createFromOptions(files, opts('GPU')); }
+  catch { return await FaceLandmarker.createFromOptions(files, opts('CPU')); }
+}
+async function openCam() {
+  if (S.stream) S.stream.getTracks().forEach(t => t.stop());
+  const v = { facingMode: S.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  try { S.stream = await navigator.mediaDevices.getUserMedia({ video: v, audio: { echoCancellation: true, noiseSuppression: true } }); }
+  catch { S.stream = await navigator.mediaDevices.getUserMedia({ video: v }); }
+  video.srcObject = S.stream; await video.play();
+  S.faces = []; S.lastSeen = 0; S.lastT = -1;
+}
+$('go').addEventListener('click', async () => {
+  $('go').disabled = true;
+  try {
+    $('status').textContent = 'Autorise la caméra et le micro…';
+    await openCam();
+    S.landmarker = await loadModel();
+    $('start').style.display = 'none'; $('recbtn').disabled = false;
+    requestAnimationFrame(frame);
+  } catch (err) {
+    $('go').disabled = false;
+    $('status').textContent = 'Impossible de démarrer : ' + (err && err.message || err) + '. Vérifie que la page est ouverte en https et que la caméra est autorisée.';
+  }
+});
+$('flip').addEventListener('click', async () => {
+  if (S.rec || !S.stream) return;
+  S.facing = S.facing === 'user' ? 'environment' : 'user';
+  try { await openCam(); } catch { S.facing = S.facing === 'user' ? 'environment' : 'user'; await openCam(); }
+});
+
+const blend = (cats, n) => (cats.find(c => c.categoryName === n) || { score: 0 }).score;
+function measure(lm, bs, W, H) {
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+  const a = lm[33], b = lm[263], n = lm[1], l = lm[234], rgt = lm[454];
+  const cats = bs ? bs.categories : [];
+  const w = (x1 - x0) * W, h = (y1 - y0) * H;
+  return {
+    x: (x0 + x1) / 2 * W, y: (y0 + y1) / 2 * H - h * .06, s: Math.max(w, h),
+    rot: Math.atan2((b.y - a.y) * H, (b.x - a.x) * W),
+    yaw: Math.max(-1, Math.min(1, ((n.x - l.x) / Math.max(1e-3, rgt.x - l.x) - .5) * 2.5)),
+    jaw: Math.min(1, blend(cats, 'jawOpen') * 1.4), bl: blend(cats, 'eyeBlinkLeft'), br: blend(cats, 'eyeBlinkRight')
+  };
+}
+function smooth(prev, m) {
+  if (!prev || Math.hypot(prev.x - m.x, prev.y - m.y) > m.s) return m;
+  const a = .55, o = {};
+  for (const k in m) o[k] = prev[k] + (m[k] - prev[k]) * a;
+  o.x = m.x * .7 + prev.x * .3; o.y = m.y * .7 + prev.y * .3; o.s = Math.max(m.s, o.s);
+  return o;
+}
+function drawBlurred(W, H) {
+  small.width = 24; small.height = Math.max(8, Math.round(24 * H / W));
+  sctx.drawImage(video, 0, 0, small.width, small.height);
+  ctx.imageSmoothingEnabled = true; ctx.drawImage(small, 0, 0, W, H);
+}
+function frame() {
+  const W = video.videoWidth, H = video.videoHeight;
+  if (W && H) {
+    if (out.width !== W || out.height !== H) { out.width = W; out.height = H; }
+    const now = performance.now();
+    if (S.landmarker && video.currentTime !== S.lastT) {
+      S.lastT = video.currentTime;
+      try {
+        const r = S.landmarker.detectForVideo(video, now);
+        if (r.faceLandmarks.length) {
+          S.faces = r.faceLandmarks.map((lm, i) => smooth(S.faces[i], measure(lm, r.faceBlendshapes && r.faceBlendshapes[i], W, H)));
+          S.lastSeen = now;
+        }
+      } catch {}
+    }
+    const safe = S.faces.length && now - S.lastSeen < 120;
+    ctx.save();
+    if (S.facing === 'user') { ctx.translate(W, 0); ctx.scale(-1, 1); }
+    if (safe) ctx.drawImage(video, 0, 0, W, H); else drawBlurred(W, H);
+    for (const f of S.faces) {
+      ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+      AV[S.avatar](ctx, f.s * S.scale / 2, f);
+      ctx.restore();
+    }
+    ctx.restore();
+    $('warn').style.display = safe ? 'none' : 'block';
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------- Enregistrement ---------- */
+const TYPES = ['video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+let wake = null, t0 = 0, timer = 0;
+$('recbtn').addEventListener('click', async () => {
+  if (S.rec) { S.rec.stop(); return; }
+  const tracks = [...out.captureStream(30).getVideoTracks(), ...S.stream.getAudioTracks()];
+  const type = TYPES.find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  const rec = new MediaRecorder(new MediaStream(tracks), type ? { mimeType: type, videoBitsPerSecond: 5e6 } : {});
+  const chunks = [];
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = () => {
+    clearInterval(timer); S.rec = null; $('recbtn').classList.remove('on'); $('rec').style.display = 'none'; $('flip').disabled = false;
+    try { wake && wake.release(); } catch {}
+    const mime = rec.mimeType || type || 'video/webm', ext = mime.includes('mp4') ? 'mp4' : 'webm';
+    const d = new Date(), z = n => String(n).padStart(2, '0');
+    const name = `avatar-${d.getFullYear()}${z(d.getMonth() + 1)}${z(d.getDate())}-${z(d.getHours())}${z(d.getMinutes())}${z(d.getSeconds())}.${ext}`;
+    const blob = new Blob(chunks, { type: mime.split(';')[0] });
+    S.file = new File([blob], name, { type: blob.type });
+    const url = URL.createObjectURL(blob);
+    $('preview').src = url; $('dl').href = url; $('dl').download = name;
+    $('share').style.display = navigator.canShare && navigator.canShare({ files: [S.file] }) ? '' : 'none';
+    $('sheet').style.display = 'grid';
+  };
+  rec.start(1000); S.rec = rec;
+  $('recbtn').classList.add('on'); $('flip').disabled = true; $('rec').style.display = 'block';
+  t0 = Date.now(); $('rec').textContent = '00:00';
+  timer = setInterval(() => { const s = Math.floor((Date.now() - t0) / 1000); $('rec').textContent = `${String(s / 60 | 0).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }, 500);
+  try { wake = await navigator.wakeLock.request('screen'); } catch {}
+});
+$('share').addEventListener('click', async () => { try { await navigator.share({ files: [S.file], title: 'Ma vidéo avatar' }); } catch {} });
+$('close').addEventListener('click', () => { $('sheet').style.display = 'none'; $('preview').pause(); URL.revokeObjectURL($('preview').src); });
+</script>
+</body>
+</html>
